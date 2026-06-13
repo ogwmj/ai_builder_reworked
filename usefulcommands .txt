@@ -1,0 +1,29 @@
+for i, name in pairs(api.res.modelRep.getAll()) do if string.find(name, "vehicle") then print(name, i) end end
+
+api.engine.forEachEntityWithComponent(function(entity) print(entity) end, api.type.ComponentType.WATER_MESH)
+api.engine.forEachEntityWithComponent(function(entity) print(entity) debugPrint(api.engine.getComponent(entity,api.type.ComponentType.TOWN)) end, api.type.ComponentType.TOWN)
+for i, name in pairs(api.res.constructionRep.getAll()) do if string.find(name, "industry") then print( api.res.constructionRep.get(i).description.name,api.res.constructionRep.get(i).availability.yearFrom, api.res.constructionRep.get(i).availability.yearTo) end end
+for i, name in pairs(api.res.modelRep.getAll()) do if string.find(name, "vehicle/train/usa/speedance_express") then print(i, name) end end
+for i, name in pairs(api.res.constructionRep.getAll()) do if string.find(name, "industry") then print( name) end end
+
+api.cmd.sendCommand(api.cmd.make.setGameSpeed(2))
+
+-- to access the minimap
+api.gui.util.getById("menu.construction.generatemenu"):getTab(1):getLayout():getItem(0):getItem(1):getName()
+--MapPreviewComp
+api.gui.util.getById("menu.construction.generatemenu"):getTab(1):getLayout():getItem(0):getItem(1):getLayout():getItem(0)
+ api.gui.util.getById("menu.construction.generatemenu"):getTab(1):getLayout():getItem(0):getItem(1):getLayout():getItem(0):getLayout():getItem(0):getLayout():getItem(0):getName()
+ -- ImageView
+ 
+ 
+ api.gui.util.getById("menu.construction.generateStreets"):getTab(1):getLayout():getItem(0):getItem(1):getName()
+ 
+ api.gui.util.getById("menu.construction"):getTab(2):getLayout():getItem(1):getLayout():getItem(0):getName()
+ --GenerateStreetsComp
+ api.gui.util.getById("menu.construction"):getTab(2):getLayout():getItem(1):getLayout():getItem(0):getLayout():getItem(1):getName()
+ --MapPreviewComp
+ api.gui.util.getById("menu.construction"):getTab(2):getLayout():getItem(1):getLayout():getItem(0):getLayout():getItem(1):getLayout():getItem(0):getLayout():getItem(0):getLayout():getItem(0):getName()
+ --ImageView
+ 
+ 
+ api.engine.forEachEntityWithComponent(function(entity) print(entity) debugPrint(api.engine.getComponent(entity,api.type.ComponentType.TOWN_CONNECTION)) end, api.type.ComponentType.TOWN_CONNECTION)
