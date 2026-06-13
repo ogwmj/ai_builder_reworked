@@ -1147,52 +1147,54 @@ local function industryIsShippingAllProducts(industry)
 	end 
 	
 	
-		--if true then return false end
-	for cargo, production in pairs(industry.itemsProduced) do
-		if string.sub(cargo,1,1) == "_" then -- we have _sum, _lastMonth, _lastYear
-			goto continue
-		end 	
-		if not evaluation.cargoDestsMap then 
-			createCargoDestsMap() 
-		end 
-		local cargoIdx = evaluation.cargoTypeSet[cargo]
-		local destsByCargo = evaluation.cargoDestsMap[1+cargoIdx]
-		if not destsByCargo then 
-			--debugPrint({cargo=cargo,cargoIdx=cargoIdx,cargoDestsMap=evaluation.cargoDestsMap})
-		end
-		local dests = destsByCargo[constructionId]
-		if not industry.itemsShipped[cargo] or not dests then 
-			trace("Industry is not shipping",cargo," industry.id=",industry.id,industry.name,"dests=",dests)
-			local nearbyStations = util.searchForEntities(industry.position, 350, "STATION" )
-			for i , station in pairs(nearbyStations) do 
-				trace("industryIsShippingAllProducts: Inspecting station ",station.id)
-				for j, lineId in pairs(util.deepClone(api.engine.system.lineSystem.getLineStopsForStation(station.id))) do 
-					local cargoType = evaluation.lineManager.discoverLineCargoType(lineId)
-					trace("For line ",lineId," comparing the discovered cargoType",cargoType," to the test cargo type",cargo)
-					if cargoType == cargo or api.res.cargoTypeRep.find(cargo) == cargoType then 
-						trace("industryIsShippingAllProducts: Discovered a line already with that cargo, aborting")
-						return true
+	--if true then return false end
+	if industry.itemsProduced then
+		for cargo, production in pairs(industry.itemsProduced) do
+			if string.sub(cargo,1,1) == "_" then -- we have _sum, _lastMonth, _lastYear
+				goto continue
+			end 	
+			if not evaluation.cargoDestsMap then 
+				createCargoDestsMap() 
+			end 
+			local cargoIdx = evaluation.cargoTypeSet[cargo]
+			local destsByCargo = evaluation.cargoDestsMap[1+cargoIdx]
+			if not destsByCargo then 
+				--debugPrint({cargo=cargo,cargoIdx=cargoIdx,cargoDestsMap=evaluation.cargoDestsMap})
+			end
+			local dests = destsByCargo[constructionId]
+			if not industry.itemsShipped[cargo] or not dests then 
+				trace("Industry is not shipping",cargo," industry.id=",industry.id,industry.name,"dests=",dests)
+				local nearbyStations = util.searchForEntities(industry.position, 350, "STATION" )
+				for i , station in pairs(nearbyStations) do 
+					trace("industryIsShippingAllProducts: Inspecting station ",station.id)
+					for j, lineId in pairs(util.deepClone(api.engine.system.lineSystem.getLineStopsForStation(station.id))) do 
+						local cargoType = evaluation.lineManager.discoverLineCargoType(lineId)
+						trace("For line ",lineId," comparing the discovered cargoType",cargoType," to the test cargo type",cargo)
+						if cargoType == cargo or api.res.cargoTypeRep.find(cargo) == cargoType then 
+							trace("industryIsShippingAllProducts: Discovered a line already with that cargo, aborting")
+							return true
+						end 
 					end 
 				end 
-			end 
-			
-			return false 
-		elseif multiSupplyIndustry and evaluation.cargoTypeSet[cargo] and multiSupplyIndustry[cargo] then  
+				
+				return false 
+			elseif multiSupplyIndustry and evaluation.cargoTypeSet[cargo] and multiSupplyIndustry[cargo] then  
 
-			if dests then 
-				local destsCount = util.size(dests) 
-				local maxCount = multiSupplyIndustry[cargo]
-				trace("Comparing the destsCount", destsCount, " to the max count",maxCount)
-				if destsCount < maxCount then 
-					return false 
-				end 
-			else 
-				--debugPrint({destsByCargo=destsByCargo, constructionId=constructionId})
+				if dests then 
+					local destsCount = util.size(dests) 
+					local maxCount = multiSupplyIndustry[cargo]
+					trace("Comparing the destsCount", destsCount, " to the max count",maxCount)
+					if destsCount < maxCount then 
+						return false 
+					end 
+				else 
+					--debugPrint({destsByCargo=destsByCargo, constructionId=constructionId})
+				end
+				
 			end
-			
-		end
-		::continue::
-	end 
+			::continue::
+		end 
+	end
 	
 	  
 	return true
@@ -1317,7 +1319,7 @@ local function findMatchingIndustries(circle,includeTowns, filterFn, maxDist, ci
 			trace("The type ",fileName," is not recognised, skipping")
 			goto continue2 
 		end
-		if fileName~="TOWN" and (industry.itemsProduced._sum == 0  -- no production, not a source industry and no input 
+		if fileName~="TOWN" and (not industry.itemsProduced or industry.itemsProduced._sum == 0  -- no production, not a source industry and no input
 		or industryIsShippingAllProducts(industry) and not util.contains(matchingTargets, "TOWN"))   -- already connected
 		then
 			trace("Skipping ",industry.name," as is shipping already or no production",industry.itemsProduced._sum)
@@ -1484,18 +1486,21 @@ local function findMatchingIndustries(circle,includeTowns, filterFn, maxDist, ci
 					end
 					local totalSourcesCount = evaluation.totalSourcesCount[fileName2]
 					local countByCargoType = 0
-					for k, v in pairs(industry2.itemsConsumed) do 
-						if evaluation.cargoTypeSet[k] then 
-							countByCargoType = countByCargoType + 1
-							if k == cargo then 
-								foundOurCargo = true 
+					
+					if industry2.itemsConsumed then -- BUG FIX: Ensure itemsConsumed exists
+						for k, v in pairs(industry2.itemsConsumed) do 
+							if evaluation.cargoTypeSet[k] then 
+								countByCargoType = countByCargoType + 1
+								if k == cargo then 
+									foundOurCargo = true 
+								end 
 							end 
-						end 
-					end 
-					trace("Industry ",fileName2," of ",industry2.name," had ",countByCargoType," sources, max sources ",totalSourcesCount)
-					if not foundOurCargo and countByCargoType == totalSourcesCount and not industry2.itemsConsumed[cargo] and totalSourcesCount > 1  and industryProduction > 0.5*maxProduction and industryProduction > 0 then 
-						trace(industry2.name," could not accept more sources")
-						return false 
+						end
+						trace("Industry ",fileName2," of ",industry2.name," had ",countByCargoType," sources, max sources ",totalSourcesCount)
+						if not foundOurCargo and countByCargoType == totalSourcesCount and not industry2.itemsConsumed[cargo] and totalSourcesCount > 1  and industryProduction > 0.5*maxProduction and industryProduction > 0 then 
+							trace(industry2.name," could not accept more sources")
+							return false 
+						end
 					end
 				end
 				
@@ -2437,7 +2442,8 @@ function evaluation.getStationPositionAndRotation(town, nodeInfo, otherTown, par
 	end
 	local townPos = util.v3fromArr(town.position)
 	local edgeToRemove
-	if nodeInfo.isVirtualDeadEnd and not isTerminus and #util.getSegmentsForNode(nodeInfo.node) == 2 then 
+	local removeOriginalNode = true -- BUG FIX: Declare this before it gets used!
+	if nodeInfo.isVirtualDeadEnd and not isTerminus and #util.getSegmentsForNode(nodeInfo.node) == 2 then
 		local segs = util.getSegmentsForNode(nodeInfo.node)
 		local cat1 = util.getStreetTypeCategory(segs[1])
 		local cat2 = util.getStreetTypeCategory(segs[2])
@@ -2554,7 +2560,6 @@ function evaluation.getStationPositionAndRotation(town, nodeInfo, otherTown, par
 	local stationLength = params.stationLength
 	local segsForNode = #util.getSegmentsForNode(nodeInfo.node)
 	util.trace("Node",nodeInfo.node," Station for ",town.name," Signed angle was ", math.deg(signedAngle), " signedAngleToTown=",math.deg(signedAngleToTown) , " isTerminus=",isTerminus,"isHighway=",isHighway," stationAngleToTown=",math.deg(stationAngleToTown), " stationLength=",stationLength," params.tryOtherRotation?",params.tryOtherRotation, " segsForNode=",segsForNode)
-	local removeOriginalNode = true 
 	local stationConnectPos
 	local connectionOffset = 35
 	local isVirtualDeadEndForTerminus = false

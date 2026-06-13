@@ -5104,8 +5104,8 @@ function util.findAllConnectedFreeTrackEdgesAndStations(node, oneLineOnly, perpV
 			alreadySeen[rightEdge]=true
 			table.insert(edges,rightEdgeFull)
 		end
-		 nextEdge = rightEdge
-		 nextNode = rightEdgeFull.node0 == node and rightEdgeFull.node1 or rightEdgeFull.node0
+		 local nextEdge = rightEdge
+		 local nextNode = rightEdgeFull.node0 == node and rightEdgeFull.node1 or rightEdgeFull.node0
 		repeat 
 			checkAndAddStation()
 			if oneLineOnly and util.isFrozenEdge(nextEdge) then break end

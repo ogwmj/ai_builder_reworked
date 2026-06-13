@@ -1315,13 +1315,14 @@ function paramHelper.buildRouteOverridesChooser(isTrack, isCargo, vehicleOnly, a
 	 
 	
 	acceptButton:onClick(function() 
-		for i = 0, 4 do 
+		for i = 0, 5 do -- BUG FIX: Changed 4 to 5 to include the 400m button
 			if lengthToggles[i]:isSelected() then -- seems we can't always rely on the onToggle callback
 				customOptions.stationLength = paramHelper.getStationLength(i)
 				customOptions.stationLengthParam = i
+				customOptions.stationLengthOverriden = true -- BUG FIX: Force the line manager to respect our choice!
 				break
 			end			
-		end 
+		end
 		for i = 1, vehicleButtonGroup:getNumButtons() do 
 			local button = vehicleButtonGroup:getButton(i-1)
 			trace("Checking climate button at ",i," isSelected=",button:isSelected())

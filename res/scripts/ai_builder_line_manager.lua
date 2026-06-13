@@ -383,51 +383,76 @@ local function getFreeTerminalsForStation(stationId, nextStationId, priorStop)
 
 	return result
 end
+
 local function validateRailPaths(line)
-		for i, stop in pairs(line.stops) do 
-			if #stop.alternativeTerminals > 0 then 
-				--goto continue 
-			end
-			local station = stationFromStop(stop)
-			local priorStop = i == 1 and line.stops[#line.stops] or line.stops[i-1]
-			local nextStop  = i == #line.stops and line.stops[1] or line.stops[i+1]
-			local nextStation = stationFromStop(nextStop)
-			local priorStation = stationFromStop(priorStop)
-			local isTerminus = priorStation == nextStation
-			if isTerminus then 
-				if #pathFindingUtil.findRailPathBetweenStations(station, nextStation, stop.terminal, nextStop.terminal) == 0  or 
-				#pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, stop.terminal) == 0 then 
-					trace("No path found for terminal, attempting to correct. Terminal was ",stop.terminal)
-					for j, terminal in pairs(getFreeTerminalsForStation(station, nextStation)) do 
-						if #pathFindingUtil.findRailPathBetweenStations(station, nextStation, terminal, nextStop.terminal) > 0
-							and #pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, terminal) > 0 then
-							stop.terminal = terminal 
-							trace("Found a terminal with a path",terminal)
-							line.stops[i]=stop 
-							break 
-						end 
-					end
-				end
-				if stop.alternativeTerminals[1] and ( #pathFindingUtil.findRailPathBetweenStations(station, nextStation, stop.alternativeTerminals[1].terminal, nextStop.terminal) == 0 
-				or #pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, stop.alternativeTerminals[1].terminal) ==0)
-				then 
-					trace("Alternative terminal was not good, trying another")
-					for j, terminal in pairs(getFreeTerminalsForStation(station, nextStation)) do 
-						if terminal~= stop.terminal and #pathFindingUtil.findRailPathBetweenStations(station, nextStation, terminal, nextStop.terminal) > 0
-							and #pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, terminal) > 0						then 
-							trace("Found a terminal with a path",terminal)
-							local alternative = api.type.StationTerminal.new()
-							alternative.station = stop.station 
-							alternative.terminal = terminal
-							stop.alternativeTerminals[1]=alternative
-							break 
-						end 
-					end
-				end 
-			end 
-			::continue::
-		end  
-end	
+    for i, stop in pairs(line.stops) do 
+        -- BUG FIX: Add strict safety check. If stop.terminal is nil, skip this stop entirely.
+        if not stop.terminal then 
+            trace("Skipping stop due to missing terminal ID")
+            goto continue 
+        end
+        local station = stationFromStop(stop)
+        local priorStop = i == 1 and line.stops[#line.stops] or line.stops[i-1]
+        local nextStop  = i == #line.stops and line.stops[1] or line.stops[i+1]
+        
+        local nextStation = stationFromStop(nextStop)
+        local priorStation = stationFromStop(priorStop)
+        
+        -- 1. PRIMARY TERMINAL VALIDATION (Our previous fix)
+        if #pathFindingUtil.findRailPathBetweenStations(station, nextStation, stop.terminal, nextStop.terminal) == 0  or 
+           #pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, stop.terminal) == 0 then 
+            trace("No path found for terminal, attempting to correct. Terminal was ",stop.terminal)
+            
+            local foundValid = false
+            for j, terminal in pairs(getFreeTerminalsForStation(station, nextStation)) do 
+                if #pathFindingUtil.findRailPathBetweenStations(station, nextStation, terminal, nextStop.terminal) > 0
+                    and #pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, terminal) > 0 then
+                    stop.terminal = terminal 
+                    trace("Found an empty terminal with a path",terminal)
+                    line.stops[i]=stop 
+                    foundValid = true
+                    break 
+                end 
+            end
+            
+            if not foundValid then
+                local stationComp = util.getComponent(station, api.type.ComponentType.STATION)
+                if stationComp and stationComp.terminals then 
+                    for j = 1, #stationComp.terminals do
+                        local terminal = j - 1
+                        if #pathFindingUtil.findRailPathBetweenStations(station, nextStation, terminal, nextStop.terminal) > 0
+                            and #pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, terminal) > 0 then
+                            stop.terminal = terminal
+                            trace("Found a shared terminal with a valid path",terminal)
+                            line.stops[i]=stop
+                            break
+                        end
+                    end
+                end
+            end
+        end
+
+        -- 2. ALTERNATIVE TERMINAL VALIDATION (The New Fix!)
+        if stop.alternativeTerminals and #stop.alternativeTerminals > 0 then
+            local validAlternatives = {}
+            for _, altTerm in ipairs(stop.alternativeTerminals) do
+                -- Test if the alternative terminal actually connects in both directions
+                if #pathFindingUtil.findRailPathBetweenStations(station, nextStation, altTerm, nextStop.terminal) > 0 and 
+                   #pathFindingUtil.findRailPathBetweenStations(priorStation, station, priorStop.terminal, altTerm) > 0 then
+                    table.insert(validAlternatives, altTerm)
+                else
+                    trace("Removing invalid alternative terminal: ", altTerm)
+                end
+            end
+            -- Overwrite the broken list with only the connected terminals
+            stop.alternativeTerminals = validAlternatives
+            line.stops[i] = stop
+        end
+
+        ::continue::
+    end
+end
+
 lineManager.changeTerminal = function(stationId, oldTerminal, newTerminal, callback, stopAndLine)
 	local stopIndex = stopAndLine.stopIndex
 	local lineId = stopAndLine.lineId
@@ -702,10 +727,20 @@ local function getFreeTerminalForStation(stationId, nextStationId, priorStop, al
 			table.insert(options, {terminal = terminal, scores={numstops}})
 		end
 	end 
+	
+	-- BUG FIX: Don't blindly default to terminal 0 if no perfect path is found!
+	-- Gather all terminals and pick the least congested one to give the native pathfinder a chance.
 	if #options == 0 then 
-		return 0 
+		for i = 1, #station.terminals do
+			local terminal = i-1
+			local numstops = #api.engine.system.lineSystem.getLineStopsForTerminal(stationId, terminal)
+			table.insert(options, {terminal = terminal, scores={numstops}})
+		end
 	end
+
+	if #options == 0 then return 0 end
 	return util.evaluateWinnerFromScores(options).terminal
+
 end
 local function indexOfStop(line, station, fromLast)
 	local startAt = fromLast and #line.stops or 1 
@@ -1941,17 +1976,27 @@ local function checkForLineUpgrades(lineId, line, report, newVehicleConfig, para
 		params.isVeryHighSpeedTrain = info.isVeryHighSpeedTrain
 		if report.upgrades.needsElectricUpgrade  or report.upgrades.needsHighSpeedUpgrade then 
 			trace("Trace adding the execution function to check for upgrades for line",lineId,report.lineName)
+			
+			-- BUG FIX: Create a callback to wait for the track upgrade before resuming
+			local callback = function(res, success) 
+				if success then 
+					lineManager.addDelayedWork(function() lineManager.checkAndUpdateLine(lineId) end)
+				end 
+			end
+
 			table.insert(report.executionFns,1, function() -- set this first to prioritise
 				trace("Checking track for upgrades for line",lineId,report.lineName)
-				routeBuilder.checkForTrackupgrades(line, lineManager.standardCallback, params, lineManager.findDepotsForLine(lineId, api.type.enum.Carrier.RAIL, true))
-			end)
+				-- BUG FIX: Pass the new callback, and explicitly tell the depot finder to use electricity!
+				routeBuilder.checkForTrackupgrades(line, callback, params, lineManager.findDepotsForLine(lineId, api.type.enum.Carrier.RAIL, true, params.isElectricTrack))
+            end)
 			if report.complementaryLine then 
 				table.insert(report.executionFns,1, function() 
 					trace("Checking track for upgrades for complementaryLine line",report.complementaryLine)
-					routeBuilder.checkForTrackupgrades(getLine(report.complementaryLine), lineManager.standardCallback, params, lineManager.findDepotsForLine(report.complementaryLine, api.type.enum.Carrier.RAIL, true))
+					routeBuilder.checkForTrackupgrades(getLine(report.complementaryLine), callback, params, lineManager.findDepotsForLine(report.complementaryLine, api.type.enum.Carrier.RAIL, true, params.isElectricTrack))
 				end)
 			end 
-		end 
+			return true -- BUG FIX: Signal to the caller that we need to halt execution
+		end
 		
 	end 
 	if isShipLine(line)   then 
@@ -2085,9 +2130,10 @@ function lineManager.getDemandRate(lineId,line, report, params )
 		-- not sure this is technically correct but it seems close most of the time
 		local currentSimsForLine = #api.engine.system.simPersonSystem.getSimPersonsForLine(lineId)
 		local lineEntity = util.getEntity(lineId) 
-		if lineEntity.itemsTransported._lastYear.PASSENGERS then -- actually transported amount must place a lower bound on the rate
+		-- BUG FIX: Safely check if itemsTransported and _lastYear actually exist yet
+		if lineEntity.itemsTransported and lineEntity.itemsTransported._lastYear and lineEntity.itemsTransported._lastYear.PASSENGERS then 
 			currentSimsForLine = math.max(currentSimsForLine, lineEntity.itemsTransported._lastYear.PASSENGERS)
-		end 
+		end
 		if report.isCircleLine and report.complementaryLine then 
 			local currentSimsForLine2 = #api.engine.system.simPersonSystem.getSimPersonsForLine(report.complementaryLine)
 			local lineEntity2 = util.getEntity(report.complementaryLine) 
@@ -2759,8 +2805,11 @@ local function addMoreVehicles(lineId,line, report, params )
 		vehiclesToReplace = 0
 	end  
 	if vehiclesToReplace > 0 or report.problems.hasOldStreetSections then 
-		checkForLineUpgrades(lineId, line, report, newVehicleConfig, params, oldVehicleConfig)
-	end 
+		-- BUG FIX: Abort buying vehicles until the asynchronous track upgrade finishes!
+		if checkForLineUpgrades(lineId, line, report, newVehicleConfig, params, oldVehicleConfig) then
+			return 
+		end
+	end
 	
 	if report.recommendations.addSecondRunway then 
 		table.insert(report.executionFns, function() api.cmd.sendCommand(api.cmd.make.sendScriptEvent("ai_builder_script","doUpgrade", "", {lineId=lineId, upgrade="addSecondRunway"})) end)
@@ -3459,7 +3508,12 @@ function lineManager.checkAndExtendFrom(station, otherStation, vectorToOtherStat
 			break
 		end
 	end
+	
+	-- BUG FIX: Abort the extension if the station is totally full to avoid math on a nil value
+	if not freeTerminal then return end 
+	
 	local options = {}
+
 	for i, lineId in pairs(util.deepClone(api.engine.system.lineSystem.getLineStopsForStation(station))) do
 		trace("About to get line for ",lineId)
 		local line = util.getComponent(lineId, api.type.ComponentType.LINE)
@@ -3761,12 +3815,15 @@ function lineManager.convertTramToBusLine(lineId)
 	local vehicleCount = lineManager.sellAllVehicles(lineId)
 	local depotOptions = lineManager.findDepotsForLine(lineId, api.type.enum.Carrier.ROAD)
 	local params = getLineParams(lineId)
+	
+	-- BUG FIX: Define the line and firstStation BEFORE attempting to use them!
+	local line = getLine(lineId)
+	local firstStation = stationFromStop(line.stops[1])
+
 	if #depotOptions==0 then 
 		trace("No   depot options found, attempting to rectify")
-		 
 		constructionUtil.buildRoadDepotAlongRoute(firstStation, stationFromStop(line.stops[2]),params)
-		 
-	end 
+	end
 	 
 	lineManager.addDelayedWork(function() 
 	 
@@ -4283,7 +4340,9 @@ end
 
 local function isStopOverCrowded(lineId, stop) 
 	local stationId = util.getComponent(stop.stationGroup, api.type.ComponentType.STATION_GROUP).stations[1]
+	if not stationId then return false end -- BUG FIX: Handle empty groups/waypoints
 	local station = util.getComponent(stationId, api.type.ComponentType.STATION)
+	if not station or not station.terminals then return false end -- BUG FIX: Ensure it's a real station with terminals
 	local cargoType = discoverLineCargoType(lineId)
 	-- e.g.
 	-- api.engine.system.simPersonAtTerminalSystem.getNumFreePlaces(util.getComponent(51567, api.type.ComponentType.STATION).terminals[1].personEdges[1])
@@ -4994,7 +5053,8 @@ function lineManager.getLineReport(lineId, line, isForVehicleReport, useRouteInf
 	end
 	local minimumInterval = isRoadLine(line) and paramHelper.getParams().minimumIntervalRoad or paramHelper.getParams().minimumInterval
 	local totalVehiclesEnRoute = report.stoppedVehiclesEnRoute + report.movingVehiclesEnRoute
-	local congestionTest1 = report.stoppedVehiclesEnRoute  > #line.stops and ((report.stoppedVehiclesEnRoute-#line.stops) / totalVehiclesEnRoute) > 0.5 -- NB for a moment they are stopped at the station while enroute - so do not count these 
+	-- BUG FIX: Ensure totalVehiclesEnRoute > 0 to prevent a divide-by-zero crash
+	local congestionTest1 = totalVehiclesEnRoute > 0 and report.stoppedVehiclesEnRoute > #line.stops and ((report.stoppedVehiclesEnRoute-#line.stops) / totalVehiclesEnRoute) > 0.5
 	local congestionTest2 = report.averageSpeed > 0 and report.topSpeed > 0 and report.averageSpeed < 0.1*report.topSpeed
 	local congestionTest3 = #vehicles > 1 and report.currentInterval > 0 and report.currentInterval < minimumInterval*0.8 and util.year() > 1900 -- horse lines have a very low interval
 	local congestionTest4 = report.stoppedVehiclesEnRoute > 10*#line.stops

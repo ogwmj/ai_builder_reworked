@@ -524,16 +524,49 @@ function pathFindingUtil.getRailRouteInfoBetweenTerminalAndStation(station1, sta
 		return pathFindingUtil.getRouteInfoFromEdges(answer)
 	end
 end
+
 function pathFindingUtil.getStartingEdgesForStationAndTerminal(station, terminal)
-	local stationFull = getStation(station)
-	local vehicleNodeId = stationFull.terminals[terminal+1].vehicleNodeId
-	local edgeId = util.getTrackSegmentsForNode(vehicleNodeId.entity)[1]
-	return {
-		-- NB tracks only have one transport network for the rail path, the edge index is always zero
-		api.type.EdgeIdDirAndLength.new(api.type.EdgeId.new(edgeId, 0), true, 0),
-		api.type.EdgeIdDirAndLength.new(api.type.EdgeId.new(edgeId, 0), false, 0)
-		} 
+    local stationFull = getStation(station)
+    
+    -- 1. Robust Bounds Check
+    local termIdx = tonumber(terminal)
+    
+    -- CRITICAL GUARD CLAUSE: If terminal is nil or not a number, exit now!
+    if not termIdx then 
+        trace("WARNING: Pathfinding failed - invalid terminal index", terminal)
+        return {} 
+    end
+    
+    if not stationFull or not stationFull.terminals then
+        return {} -- Return empty if station is invalid
+    end
+    
+    -- Now it is safe to use termIdx
+    local terminalData = stationFull.terminals[termIdx + 1]
+    
+    -- 2. Verify terminal existence before accessing node ID
+    if not terminalData or not terminalData.vehicleNodeId then
+        trace("WARNING: Pathfinding failed - terminal invalid or missing node data", terminal)
+        return {} -- Gracefully exit without crashing
+    end
+
+    local vehicleNodeId = terminalData.vehicleNodeId
+    
+    -- 3. Verify node and segment existence
+    local segments = util.getTrackSegmentsForNode(vehicleNodeId.entity)
+    if not segments or #segments == 0 then
+        trace("WARNING: Pathfinding failed - no track segments found for node", vehicleNodeId.entity)
+        return {}
+    end
+    
+    local edgeId = segments[1]
+    
+    return {
+        api.type.EdgeIdDirAndLength.new(api.type.EdgeId.new(edgeId, 0), true, 0),
+        api.type.EdgeIdDirAndLength.new(api.type.EdgeId.new(edgeId, 0), false, 0)
+    } 
 end
+
 function pathFindingUtil.findRailPathBetweenTerminalAndStation(station1, station1Terminal, station2)
 	--collectgarbage()
 	local maxDistance = 3* util.distBetweenStations(station1, station2)
