@@ -3924,15 +3924,22 @@ function lineManager.createLineAndAssignVechicles(vehicleConfig, stations, lineN
 						if success then 
 							lineManager.addWork(function()
 								depotOptions = lineManager.findDepotsForLine(lineId, carrier)
-								assert(#depotOptions>0,"no depots found for line!")
+								
+								-- BUG FIX: Remove the hard crash (assert) and exit gracefully!
+								if not depotOptions or #depotOptions == 0 then
+									trace("WARNING: No connected depot found for line " .. tostring(lineId) .. " after building attempt. Skipping vehicle assignment.")
+									if callback then callback(res, false) end
+									return -- Abort buying vehicles, but keep the line!
+								end
+								
 								buyAndAssignVechicles(vehicleConfig, depotOptions , lineId, numberOfVehicles, callback, params)
 							end)
 						else 
-							callback(res, success)
+							if callback then callback(res, success) end
 						end 
 					end 
 					constructionUtil.buildDepotAlongRoute(stations[1], stations[2], params, carrier, newCallback)
-				else 				
+				else				
 					buyAndAssignVechicles(vehicleConfig, depotOptions , lineId, numberOfVehicles, callback, params)
 				end 
 			end)
@@ -5317,7 +5324,14 @@ function lineManager.createShipLine(result, stationConstr1, depotConst1, station
 							if success then 
 								lineManager.addWork(function() 
 									depotOptions = lineManager.findDepotsForLine(line, carrier)
-									assert(#depotOptions>0)
+									
+									-- BUG FIX: Graceful exit for ships
+									if not depotOptions or #depotOptions == 0 then
+										trace("WARNING: No connected depot found for ship line. Skipping vehicle assignment.")
+										if callback then callback(res, false) end
+										return
+									end
+									
 									buyAndAssignVechicles(vehicleConfig, depotOptions , line, numberOfVehicles, callback, params)
 								end)
 							else 
