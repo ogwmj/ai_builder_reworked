@@ -1425,15 +1425,17 @@ local function buyAndAssignVechicles(vehicleConfig, depotOptions, lineId, number
 		if totalVehicles > 1 and isRailLine(line) then 
 			local routeInfo = pathFindingUtil.getRouteInfo(stationFromStop(line.stops[1]), stationFromStop(line.stops[2]))
 			if not routeInfo.isDoubleTrack then 
-				trace("WARNING! buyAndAssignVechicles trying to buy more vehicles for non double track route ,attempting to correct")
+				trace("WARNING! buyAndAssignVechicles trying to buy more vehicles for non double track route, attempting to correct")
 				lineManager.upgradeToDoubleTrack(lineId)
 			end 
 		end 
 		for i = 1, numberOfVehicles do 
 			
-			
-			for i = 1, addDelay do 
-				lineManager.addBackgroundWork(function() end) -- use this to schedule the purchase for later
+			-- BUG FIX: Prevent the queue from inflating by hundreds of thousands of empty tasks.
+			-- Clamp the delay to a sane max (10 ticks) so it spaces vehicles out without breaking the UI.
+			local waitCycles = math.min(addDelay, 10)
+			for j = 1, waitCycles do 
+				lineManager.addBackgroundWork(function() end)
 			end 
 		
 			lineManager.addBackgroundWork(function() 
@@ -1970,23 +1972,35 @@ local function checkForLineUpgrades(lineId, line, report, newVehicleConfig, para
 		if info.isHighSpeed and not params.isHighSpeedTrack then
 			report.upgrades.needsHighSpeedUpgrade = true
 		end
+		
+		-- BUG FIX: The Infinite Loop Breaker!
+		-- If we successfully upgraded the tracks recently, clear the upgrade flags
+		-- so we don't halt execution. This allows the new trains to finally be purchased!
+		lineManager.alreadyUpgradedTracks = lineManager.alreadyUpgradedTracks or {}
+		if lineManager.alreadyUpgradedTracks[lineId] then
+			report.upgrades.needsElectricUpgrade = false
+			report.upgrades.needsHighSpeedUpgrade = false
+			lineManager.alreadyUpgradedTracks[lineId] = false -- Reset the flag
+		end
+
 		trace("Checking line",lineId,report.lineName," if it needs upgrades, info.isElectric?",info.isElectric,"params.isElectricTrack?",params.isElectricTrack, "report.upgrades.needsElectricUpgrade?",report.upgrades.needsElectricUpgrade)
 		params.isElectricTrack = params.isElectricTrack or info.isElectric
 		params.isHighSpeedTrack = params.isHighSpeedTrack or info.isHighSpeed
 		params.isVeryHighSpeedTrain = info.isVeryHighSpeedTrain
+		
 		if report.upgrades.needsElectricUpgrade  or report.upgrades.needsHighSpeedUpgrade then 
 			trace("Trace adding the execution function to check for upgrades for line",lineId,report.lineName)
 			
-			-- BUG FIX: Create a callback to wait for the track upgrade before resuming
 			local callback = function(res, success) 
 				if success then 
+					-- Flag that the track is ready! The NEXT check will buy the vehicles.
+					lineManager.alreadyUpgradedTracks[lineId] = true
 					lineManager.addDelayedWork(function() lineManager.checkAndUpdateLine(lineId) end)
 				end 
 			end
 
 			table.insert(report.executionFns,1, function() -- set this first to prioritise
 				trace("Checking track for upgrades for line",lineId,report.lineName)
-				-- BUG FIX: Pass the new callback, and explicitly tell the depot finder to use electricity!
 				routeBuilder.checkForTrackupgrades(line, callback, params, lineManager.findDepotsForLine(lineId, api.type.enum.Carrier.RAIL, true, params.isElectricTrack))
             end)
 			if report.complementaryLine then 
@@ -1995,10 +2009,11 @@ local function checkForLineUpgrades(lineId, line, report, newVehicleConfig, para
 					routeBuilder.checkForTrackupgrades(getLine(report.complementaryLine), callback, params, lineManager.findDepotsForLine(report.complementaryLine, api.type.enum.Carrier.RAIL, true, params.isElectricTrack))
 				end)
 			end 
-			return true -- BUG FIX: Signal to the caller that we need to halt execution
+			return true -- Halt execution to wait for tracks to finish building
 		end
 		
-	end 
+	end
+	
 	if isShipLine(line)   then 
 		if vehicleUtil.isLargeShip(newVehicleConfig) and not params.allowLargeShips then 
 			report.upgrades.needsHarbourUpgrade=true 
