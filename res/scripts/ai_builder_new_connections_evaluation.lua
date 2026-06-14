@@ -1858,6 +1858,7 @@ local function findMostCentralEdgeForTown(buildingFilterFn,town, isCargo, scoreF
 	end
 	return result
 end
+
 local function findCargoEdgeForTown(town, cargoType) 
 	if not evaluation.townOutputs then 
 		discoverIndustryData()
@@ -1870,8 +1871,28 @@ local function findCargoEdgeForTown(town, cargoType)
 		end
 		return  construction.params.capacity > 0 and construction.params.cargoTypes and construction.params.cargoTypes[1] and util.contains(construction.params.cargoTypes, cargoType) 
 	end
-	return findMostCentralEdgeForTown(filter,town, true)
+	
+	-- NEW FEATURE: Push Cargo Terminals to the Town Outskirts
+	local townPos = util.v3fromArr(town.position)
+	local scoreFn = function(distSum, midPoint)
+		-- Calculate how far this edge is from the exact center of town
+		local distToCenter = util.distance(townPos, midPoint)
+		
+		-- Define the "Goldilocks" radius (in meters).
+		-- 550m is generally outside the dense core but easily within truck catchment range.
+		local targetRadius = 550
+		
+		-- Calculate penalty: how far off is it from our perfect radius?
+		-- Lower penalty = better score.
+		local penalty = math.abs(distToCenter - targetRadius)
+		
+		return { penalty, penalty }
+	end
+
+	-- Pass our custom scoreFn as the 4th argument to override the center-seeking behavior
+	return findMostCentralEdgeForTown(filter, town, true, scoreFn)
 end
+
 function evaluation.findCentralCargoEdges(town) 
 	if type(town) == "number" then 
 		town = util.getEntity(town) 
@@ -1879,12 +1900,22 @@ function evaluation.findCentralCargoEdges(town)
 	local function buildingFilterFn() return true end 
 	local isCargo = true
 	local returnAllResults = true
+	
+	-- NEW FEATURE: Apply the same Outskirts logic to the general cargo edge finder
+	local townPos = util.v3fromArr(town.position)
+	local scoreFn = function(distSum, midPoint)
+		local distToCenter = util.distance(townPos, midPoint)
+		local penalty = math.abs(distToCenter - 550) -- Target radius of 550 meters
+		return { penalty, penalty }
+	end
+	
 	local result  = {} 
-	for i, edge in pairs(findMostCentralEdgeForTown(buildingFilterFn,town, isCargo, scoreFn, returnAllResults )) do 
+	for i, edge in pairs(findMostCentralEdgeForTown(buildingFilterFn, town, isCargo, scoreFn, returnAllResults )) do 
 		table.insert(result, edge.edge.id)	
 	end 
 	return result 
-end 
+end
+
 function evaluation.getLandUseTypeForConstruction(construction) 
 	local fileName = construction.fileName
 	if not evaluation.landUseTypeForConstructionCache then 
