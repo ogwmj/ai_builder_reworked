@@ -1001,29 +1001,41 @@ function pathFindingUtil.getRouteInfoFromEdges(inputEdges)
 			edgeId = segOrNode.entity
 			edge = util.getEdge(edgeId) 
 		end
+		
 		local tn = util.getComponent(edgeId, api.type.ComponentType.TRANSPORT_NETWORK)
-		local tnEdge = tn.edges[segOrNode.index and segOrNode.index+1 or 1]
-		local speedLimit = math.min(tnEdge.speedLimit, tnEdge.curveSpeedLimit)
-		table.insert(speedLimits,speedLimit )
-		local geometry = tnEdge.geometry
-		table.insert(lengths,  geometry.length)
-		table.insert(grads, (geometry.height.y - geometry.height.x)/ geometry.length)
-		if edge and not alreadySeen[edgeId] then
-			alreadySeen[edgeId]=true
-			local constructionId =  api.engine.system.streetConnectorSystem.getConstructionEntityForEdge(edgeId)
-			if not firstFreeEdge then
-				if constructionId == -1 then 
-					firstFreeEdge = 1+#edges
-					if #edges > 0 then
-						firstUnconnectedTerminalNode = trytoFindUnconnectedTerminalNode(edgesAndIds[#edges].id)
+		
+		-- BUG FIX: Defensive check to ensure the Transport Network and Edge actually exist
+		if tn and tn.edges then
+			local tnEdge = tn.edges[segOrNode.index and segOrNode.index+1 or 1]
+			
+			-- Only process the distance/speed if the edge wasn't recently deleted
+			if tnEdge then
+				local speedLimit = math.min(tnEdge.speedLimit, tnEdge.curveSpeedLimit)
+				table.insert(speedLimits,speedLimit )
+				local geometry = tnEdge.geometry
+				table.insert(lengths,  geometry.length)
+				table.insert(grads, (geometry.height.y - geometry.height.x)/ geometry.length)
+				
+				if edge and not alreadySeen[edgeId] then
+					alreadySeen[edgeId]=true
+					local constructionId =  api.engine.system.streetConnectorSystem.getConstructionEntityForEdge(edgeId)
+					if not firstFreeEdge then
+						if constructionId == -1 then 
+							firstFreeEdge = 1+#edges
+							if #edges > 0 then
+								firstUnconnectedTerminalNode = trytoFindUnconnectedTerminalNode(edgesAndIds[#edges].id)
+							end
+						end
+					elseif not lastFreeEdge and constructionId ~= -1 then
+						lastUnconnectedTerminalNode = trytoFindUnconnectedTerminalNode(edgeId)
+						lastFreeEdge = #edges
 					end
+					table.insert(edges, edge)
+					table.insert(edgesAndIds, {id=edgeId, edge=edge, speedLimit=speedLimit})
 				end
-			elseif not lastFreeEdge and constructionId ~= -1 then
-				lastUnconnectedTerminalNode = trytoFindUnconnectedTerminalNode(edgeId)
-				lastFreeEdge = #edges
+			else
+				trace("WARNING: tnEdge is nil. Skipping deleted track segment in route report.")
 			end
-			table.insert(edges, edge)
-			table.insert(edgesAndIds, {id=edgeId, edge=edge, speedLimit=speedLimit})
 		end
 	end
 	if not lastFreeEdge  then
